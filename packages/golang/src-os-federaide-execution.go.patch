@@ -8,7 +8,7 @@
  	"internal/testlog"
  	"runtime"
  	"syscall"
-@@ -21,7 +22,84 @@
+@@ -21,7 +22,85 @@
  		return
  	}
  	Args = runtime_args()
@@ -20,6 +20,12 @@
 +var androidProgramPath string
 +
 +func androidProcessArgs(args []string) ([]string, string) {
++	// Go's child launcher uses the system linker name as argv[0].
++	// A C entry point already drops that argument before reaching Go.
++	if len(args) >= 2 && isAndroidLinker(args[0]) && stringslite.HasPrefix(args[1], "/") {
++		return args[1:], args[1]
++	}
++
 +	// AT_EXECFN describes the binary execve actually started. For a
 +	// linker launch, the program may already have a different /proc/self/exe
 +	// or no readable /proc symlink.
@@ -53,11 +59,6 @@
 +					}
 +				}
 +			}
-+		}
-+		// Some devices restrict cmdline access. For an explicit invocation,
-+		// the linker itself still identifies the argument to remove.
-+		if len(args) >= 2 && isAndroidLinker(args[0]) && stringslite.HasPrefix(args[1], "/") {
-+			return args[1:], args[1]
 +		}
 +	}
 +
@@ -115,36 +116,34 @@
  	"internal/syscall/execenv"
  	"runtime"
  	"syscall"
-@@ -53,6 +54,15 @@
+@@ -53,6 +54,12 @@
  	}
  
  	pid, h, e := syscall.StartProcess(name, argv, sysattr)
 +	if runtime.GOOS == "android" && (e == syscall.EACCES || e == syscall.ENOENT) && len(argv) > 0 {
-+		if shell := termuxChildShell(name, sysattr.Dir, sysattr.Env); shell != "" {
-+			// Go's raw exec syscall doesn't pass through Termux's libc hook.
-+			// Delegate the retry to the same Bash and hook used by the app.
-+			args := append([]string{"/system/bin/linker64", shell, "--noprofile", "--norc",
-+				"-c", `exec -a "$0" -- "$@"`, argv[0], name}, argv[1:]...)
-+			pid, h, e = syscall.StartProcess("/system/bin/linker64", args, sysattr)
++		if args, env := termuxChildLaunch(name, argv, sysattr.Dir, sysattr.Env); args != nil {
++			sysattr.Env = env
++			pid, h, e = syscall.StartProcess(args[0], args, sysattr)
 +		}
 +	}
  
  	// Make sure we don't run the finalizers of attr.Files.
  	runtime.KeepAlive(attr)
-@@ -71,6 +81,35 @@
+@@ -71,6 +78,66 @@
  	}
  
  	return newHandleProcess(pid, h), nil
 +}
 +
-+func termuxChildShell(name, dir string, env []string) string {
++func termuxChildLaunch(name string, argv []string, dir string, env []string) ([]string, []string) {
++	const linker = "/system/bin/linker64"
 +	prefix := Getenv("TERMUX_PREFIX")
 +	if !stringslite.HasPrefix(prefix, "/") || stringslite.HasPrefix(name, "/system/") ||
 +		stringslite.HasPrefix(name, "/apex/") {
-+		return ""
++		return nil, nil
 +	}
-+	// Only retry inside the embedded runtime and keep explicit child
-+	// environments intact. Bash needs the installed hook in that environment.
++	// Only retry inside the embedded runtime. Keep caller-supplied
++	// environments intact and require the app's execution hook.
 +	preload := false
 +	for _, item := range env {
 +		if stringslite.HasPrefix(item, "LD_PRELOAD=") && stringslite.Index(item, "libtermux-exec.so") >= 0 {
@@ -153,17 +152,47 @@
 +		}
 +	}
 +	if !preload {
-+		return ""
++		return nil, nil
 +	}
 +	path := name
-+	if dir != "" && !stringslite.HasPrefix(path, "/") {
++	if !stringslite.HasPrefix(path, "/") {
++		if !stringslite.HasPrefix(dir, "/") {
++			cwd, err := Getwd()
++			if err != nil {
++				return nil, nil
++			}
++			dir = cwd + "/" + dir
++		}
 +		path = dir + "/" + path
 +	}
 +	info, err := Stat(path)
 +	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-+		return ""
++		return nil, nil
 +	}
-+	return prefix + "/bin/bash"
++	file, err := Open(path)
++	if err != nil {
++		return nil, nil
++	}
++	var magic [4]byte
++	n, _ := file.Read(magic[:])
++	file.Close()
++	if n == len(magic) && string(magic[:]) == "\x7fELF" {
++		// Give internally linked Go tools an unambiguous loader argument.
++		// Bionic's C entry point already removes it for other executables.
++		const selfKey = "TERMUX_EXEC__PROC_SELF_EXE="
++		childEnv := make([]string, 0, len(env)+1)
++		for _, entry := range env {
++			if !stringslite.HasPrefix(entry, selfKey) {
++				childEnv = append(childEnv, entry)
++			}
++		}
++		childEnv = append(childEnv, selfKey+path)
++		return append([]string{linker, path}, argv[1:]...), childEnv
++	}
++	// Bash and the embedded exec hook handle script interpreters.
++	shell := prefix + "/bin/bash"
++	return append([]string{linker, shell, "--noprofile", "--norc", "-c",
++		`exec -a "$0" -- "$@"`, argv[0], name}, argv[1:]...), env
  }
  
  func (p *Process) kill() error {

@@ -6,8 +6,9 @@ Mobile. The version is pinned in `packages/golang/build.sh`.
 
 Go preserves the first real argument when Android has passed the linker’s
 argument through to the runtime. It uses the executable path reported by the
-app’s launch hook and retries child processes through the embedded Bash when
-the direct launch fails in that environment. The package defaults to its local
+app’s launch hook. When a direct child launch fails in that environment, Go
+passes ELF executables to the system linker and scripts to the embedded Bash.
+The package defaults to its local
 toolchain so automatic downloads cannot silently replace these patches.
 
 ## Publish from GitHub Actions
