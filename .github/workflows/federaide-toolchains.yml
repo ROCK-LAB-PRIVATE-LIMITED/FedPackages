@@ -1,4 +1,4 @@
-name: Build and publish FEDERaiDE toolchains
+name: Build and publish FEDERaiDE Go
 
 on:
   workflow_dispatch:
@@ -18,18 +18,12 @@ jobs:
       fail-fast: false
       matrix:
         arch: [aarch64, x86_64]
-        package: [golang, zig]
     env:
-      PACKAGE: ${{ matrix.package }}
       TARGET_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-
-      - name: Enable build swap
-        if: matrix.package == 'zig'
-        uses: ./.github/actions/zram
 
       - name: Prepare package builder
         run: |
@@ -37,35 +31,31 @@ jobs:
           ./scripts/free-space.sh
 
       - name: Build precompiled package
-        run: ./scripts/run-docker.sh ./build-package.sh -C -a "$TARGET_ARCH" "$PACKAGE"
+        run: ./scripts/run-docker.sh ./build-package.sh -C -a "$TARGET_ARCH" golang
 
       - name: Verify and stage release files
         run: |
           set -euo pipefail
           shopt -s nullglob
-          packages=(output/"${PACKAGE}"_*_"${TARGET_ARCH}".deb)
+          packages=(output/golang_*_"${TARGET_ARCH}".deb)
           if [[ ${#packages[@]} -ne 1 ]]; then
-            printf 'Expected one %s package for %s, found %s\n' "$PACKAGE" "$TARGET_ARCH" "${#packages[@]}" >&2
+            printf 'Expected one golang package for %s, found %s\n' "$TARGET_ARCH" "${#packages[@]}" >&2
             exit 1
           fi
           deb=${packages[0]}
-          test "$(dpkg-deb -f "$deb" Package)" = "$PACKAGE"
+          test "$(dpkg-deb -f "$deb" Package)" = golang
           test "$(dpkg-deb -f "$deb" Architecture)" = "$TARGET_ARCH"
-          case "$PACKAGE" in
-            golang) executable=lib/go/bin/go ;;
-            zig) executable=lib/zig/zig ;;
-          esac
           dpkg-deb --fsys-tarfile "$deb" | tar -tf - |
-            grep -Fx "./data/data/in.rocklab.federaide/files/usr/$executable" >/dev/null
+            grep -Fx './data/data/in.rocklab.federaide/files/usr/lib/go/bin/go' >/dev/null
           mkdir release-files
-          asset="federaide-${PACKAGE}-${TARGET_ARCH}.deb"
+          asset="federaide-golang-${TARGET_ARCH}.deb"
           cp -- "$deb" "release-files/$asset"
           cd release-files
           sha256sum "$asset" > "$asset.sha256"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: toolchain-${{ matrix.package }}-${{ matrix.arch }}
+          name: toolchain-golang-${{ matrix.arch }}
           path: release-files/
           if-no-files-found: error
           compression-level: 0
@@ -78,7 +68,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: toolchain-*
+          pattern: toolchain-golang-*
           path: release-files
           merge-multiple: true
 
@@ -91,14 +81,12 @@ jobs:
           cd release-files
           assets=()
           for arch in aarch64 x86_64; do
-            for package in golang zig; do
-              asset="federaide-${package}-${arch}.deb"
-              sha256sum --check "$asset.sha256"
-              assets+=("$asset" "$asset.sha256")
-            done
+            asset="federaide-golang-${arch}.deb"
+            sha256sum --check "$asset.sha256"
+            assets+=("$asset" "$asset.sha256")
           done
           tag="toolchains-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$tag" --target "$GITHUB_SHA" --latest \
-            --title "FEDERaiDE toolchains ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
-            --notes 'Prebuilt Go and Zig packages for the FEDERaiDE Android terminal.' \
+            --title "FEDERaiDE Go ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
+            --notes 'Prebuilt Go packages for the FEDERaiDE Android terminal.' \
             "${assets[@]}"
