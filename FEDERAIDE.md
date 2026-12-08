@@ -18,7 +18,7 @@ allows Zig to find its own compiler and libraries under the app prefix.
 ## Publish from GitHub Actions
 
 Push this branch to the default branch of the public GitHub repository
-`ROCK-LAB-PRIVATE-LIMITED/federaide-toolchains`. Open **Actions → Build and
+`ROCK-LAB-PRIVATE-LIMITED/FedPackages`. Open **Actions → Build and
 publish Fedoraide toolchains → Run workflow**. GitHub builds the ARM64 and
 x86-64 packages and publishes a release with the four `.deb` files and their
 checksums after all builds pass. The workflow creates each release from the
