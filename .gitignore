@@ -29,7 +29,6 @@ checksum*
 
 # Preinstalled build tools.
 /build-tools/
-/.zig-host-cache/
 
 # Predownloaded packages sources.
 /packages/*/cache

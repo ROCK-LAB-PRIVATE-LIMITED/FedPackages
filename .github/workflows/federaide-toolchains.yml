@@ -2,17 +2,6 @@ name: Build and publish FEDERaiDE toolchains
 
 on:
   workflow_dispatch:
-    inputs:
-      package:
-        description: Toolchain to build
-        type: choice
-        options: [both, golang, zig]
-        default: both
-      architecture:
-        description: Package architecture
-        type: choice
-        options: [both, aarch64, x86_64]
-        default: both
 
 permissions:
   contents: read
@@ -28,8 +17,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(inputs.architecture == 'both' && '["aarch64","x86_64"]' || format('["{0}"]', inputs.architecture)) }}
-        package: ${{ fromJSON(inputs.package == 'both' && '["golang","zig"]' || format('["{0}"]', inputs.package)) }}
+        arch: [aarch64, x86_64]
+        package: [golang, zig]
     env:
       PACKAGE: ${{ matrix.package }}
       TARGET_ARCH: ${{ matrix.arch }}
@@ -43,38 +32,12 @@ jobs:
         uses: ./.github/actions/zram
 
       - name: Prepare package builder
-        id: builder
         run: |
           ./scripts/run-docker.sh true
           ./scripts/free-space.sh
-          image=$(docker image inspect --format '{{.Id}}' ghcr.io/termux/package-builder)
-          echo "image=${image#sha256:}" >> "$GITHUB_OUTPUT"
-
-      - name: Restore Zig host tools
-        if: matrix.package == 'zig'
-        id: zig-host-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: .zig-host-cache
-          key: zig-0.17.1-host-v1-${{ steps.builder.outputs.image }}-${{ hashFiles('packages/zig/build.patch', 'packages/zig/0.17.1/*', 'packages/zig/federaide-executable-path.patch') }}
 
       - name: Build precompiled package
         run: ./scripts/run-docker.sh ./build-package.sh -C -a "$TARGET_ARCH" "$PACKAGE"
-
-      - name: Save Zig host tools
-        if: ${{ !cancelled() && matrix.package == 'zig' && steps.zig-host-cache.outputs.cache-hit != 'true' && hashFiles('.zig-host-cache/ready') != '' }}
-        uses: actions/cache/save@v5
-        with:
-          path: .zig-host-cache
-          key: ${{ steps.zig-host-cache.outputs.cache-primary-key }}
-
-      - name: Upload Zig linker diagnostics
-        if: ${{ failure() && matrix.package == 'zig' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: zig-cmake-${{ matrix.arch }}
-          path: zig-cmake-configure.log
-          if-no-files-found: ignore
 
       - name: Verify and stage release files
         run: |
@@ -109,13 +72,10 @@ jobs:
 
   publish:
     needs: build
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - run: mkdir release-files
-
       - uses: actions/download-artifact@v8
         with:
           pattern: toolchain-*
@@ -129,28 +89,10 @@ jobs:
         run: |
           set -euo pipefail
           cd release-files
-          shopt -s nullglob
-          built=(*.deb)
-          if [[ ${#built[@]} -eq 0 ]]; then
-            echo 'No package builds succeeded. See the failed build jobs for details.' >&2
-            exit 1
-          fi
-          previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 \
-            --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
-          if [[ "$previous" == toolchains-* ]]; then
-            prior_assets=$(gh release view "$previous" --json assets --jq '.assets[].name')
-          else
-            prior_assets=
-          fi
-
           assets=()
           for arch in aarch64 x86_64; do
             for package in golang zig; do
               asset="federaide-${package}-${arch}.deb"
-              if [[ ! -f "$asset" ]] && grep -Fxq "$asset" <<< "$prior_assets"; then
-                gh release download "$previous" --pattern "$asset" --pattern "$asset.sha256"
-              fi
-              [[ -f "$asset" ]] || continue
               sha256sum --check "$asset.sha256"
               assets+=("$asset" "$asset.sha256")
             done
@@ -158,5 +100,5 @@ jobs:
           tag="toolchains-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$tag" --target "$GITHUB_SHA" --latest \
             --title "FEDERaiDE toolchains ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
-            --notes 'Prebuilt toolchains for the FEDERaiDE Android terminal. Some packages may carry forward from the previous release.' \
+            --notes 'Prebuilt Go and Zig packages for the FEDERaiDE Android terminal.' \
             "${assets[@]}"
