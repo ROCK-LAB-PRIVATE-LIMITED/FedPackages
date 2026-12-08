@@ -19,10 +19,13 @@ allows Zig to find its own compiler and libraries under the app prefix.
 
 Push this branch to the default branch of the public GitHub repository
 `ROCK-LAB-PRIVATE-LIMITED/FedPackages`. Open **Actions → Build and
-publish FEDERaiDE toolchains → Run workflow**. GitHub builds the ARM64 and
-x86-64 packages and publishes a release with the four `.deb` files and their
-checksums after all builds pass. The workflow creates each release from the
-commit it built. This fork keeps the upstream workflows for reference under
+publish FEDERaiDE toolchains → Run workflow**. Select a toolchain and
+architecture, or build both of each. For an ARM64 phone and a Go-only run,
+choose `golang` and `aarch64`. GitHub publishes the successful builds with
+checksums and carries forward packages from the previous release. Zig's first
+run builds the host compiler and LLVM. Later jobs can reuse those host tools
+from the GitHub Actions cache. This fork
+keeps the upstream workflows for reference under
 `.github/upstream-workflows/`.
 
 ## Install on Android

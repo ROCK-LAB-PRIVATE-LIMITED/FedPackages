@@ -1,29 +1,83 @@
 --- a/build
 +++ b/build
-@@ -75,6 +75,10 @@
+@@ -23,6 +23,13 @@
+   native) TARGET_OS_CMAKE="";;
+ esac
+ 
++HOST_CACHE="${FEDERAIDE_ZIG_HOST_CACHE:-}"
++if [ -n "$HOST_CACHE" ] && [ -f "$HOST_CACHE/ready" ]; then
++  echo "Using cached Zig and LLVM host tools"
++  mkdir -p "$ROOTDIR/out"
++  ln -s "$HOST_CACHE/host" "$ROOTDIR/out/host"
++  ln -s "$HOST_CACHE/build-llvm-host" "$ROOTDIR/out/build-llvm-host"
++else
+ # First build the libraries for Zig to link against, as well as native `llvm-tblgen`.
+ mkdir -p "$ROOTDIR/out/build-llvm-host"
+ cd "$ROOTDIR/out/build-llvm-host"
+@@ -72,9 +79,26 @@
+   -DCMAKE_BUILD_TYPE=Release \
+   -DZIG_VERSION="$ZIG_VERSION"
+ ninja -j"${TERMUX_PKG_MAKE_PROCESSES}" install
++  if [ -n "$HOST_CACHE" ]; then
++    mkdir -p "$HOST_CACHE/host/bin" "$HOST_CACHE/host/lib" "$HOST_CACHE/build-llvm-host/bin"
++    for tool in zig llvm-ar llvm-ranlib llvm-rc llvm-tblgen; do
++      cp -L "$ROOTDIR/out/host/bin/$tool" "$HOST_CACHE/host/bin/"
++    done
++    cp -R "$ROOTDIR/out/host/lib/zig" "$HOST_CACHE/host/lib/"
++    cp -L "$ROOTDIR/out/build-llvm-host/bin/clang-tblgen" "$HOST_CACHE/build-llvm-host/bin/"
++    touch "$HOST_CACHE/ready"
++  fi
++fi
  
  # Now we have Zig as a cross compiler.
  ZIG="$ROOTDIR/out/host/bin/zig"
 +# Only the cross compiler should use the Android NDK libc paths.
 +if [ -n "${FEDERAIDE_ZIG_LIBC:-}" ]; then
 +  export ZIG_LIBC="$FEDERAIDE_ZIG_LIBC"
++  ANDROID_LINK_FLAGS="-L$FEDERAIDE_ZIG_CRT"
++else
++  ANDROID_LINK_FLAGS=""
 +fi
  
  # First cross compile zlib for the target, as we need the LLVM linked into
  # the final zig binary to have zlib support enabled.
-@@ -87,6 +91,7 @@
+@@ -87,6 +111,8 @@
    -DCMAKE_PREFIX_PATH="$ROOTDIR/out/$TARGET-$MCPU" \
    -DCMAKE_BUILD_TYPE=Release \
    -DCMAKE_CROSSCOMPILING=True \
 +  -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
++  -DCMAKE_EXE_LINKER_FLAGS="$ANDROID_LINK_FLAGS" \
    -DCMAKE_SYSTEM_NAME="$TARGET_OS_CMAKE" \
    -DCMAKE_C_COMPILER="$ZIG;cc;-fno-sanitize=all;-s;-target;$TARGET;-mcpu=$MCPU" \
    -DCMAKE_CXX_COMPILER="$ZIG;c++;-fno-sanitize=all;-s;-target;$TARGET;-mcpu=$MCPU" \
-@@ -152,6 +157,7 @@
+@@ -142,6 +168,21 @@
+   "$ROOTDIR/zstd/lib/dictBuilder/fastcover.c" \
+   "$ROOTDIR/zstd/lib/dictBuilder/cover.c"
+ 
++# Check the same libz archive LLVM will probe, with the Android CRT search path.
++if [ -n "${FEDERAIDE_ZIG_LIBC:-}" ]; then
++  zlib="$ROOTDIR/out/$TARGET-$MCPU"
++  cat > zlib-check.c <<'EOF'
++#include <zlib.h>
++int main(void) {
++  unsigned char data[32];
++  uLongf size = sizeof(data);
++  return compress2(data, &size, (const unsigned char *)"test", 4, 1);
++}
++EOF
++  "$ZIG" cc -target "$TARGET" -mcpu="$MCPU" -L"$FEDERAIDE_ZIG_CRT" \
++    -I"$zlib/include" zlib-check.c "$zlib/lib/libz.a" -o zlib-check
++fi
++
+ # Rebuild LLVM with Zig.
+ mkdir -p "$ROOTDIR/out/build-llvm-$TARGET-$MCPU"
+ cd "$ROOTDIR/out/build-llvm-$TARGET-$MCPU"
+@@ -152,6 +193,8 @@
    -DCMAKE_PREFIX_PATH="$ROOTDIR/out/$TARGET-$MCPU" \
    -DCMAKE_BUILD_TYPE=Release \
    -DCMAKE_CROSSCOMPILING=True \
 +  -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
++  -DCMAKE_EXE_LINKER_FLAGS="$ANDROID_LINK_FLAGS" \
    -DCMAKE_SYSTEM_NAME="$TARGET_OS_CMAKE" \
    -DCMAKE_C_COMPILER="$ZIG;cc;-fno-sanitize=all;-s;-target;$TARGET;-mcpu=$MCPU" \
    -DCMAKE_CXX_COMPILER="$ZIG;c++;-fno-sanitize=all;-s;-target;$TARGET;-mcpu=$MCPU" \

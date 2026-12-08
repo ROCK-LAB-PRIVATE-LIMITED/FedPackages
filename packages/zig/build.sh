@@ -35,6 +35,7 @@ termux_step_pre_configure() {
 	local triple="$TERMUX_HOST_PLATFORM"
 	local crt_dir="$sysroot/usr/lib/$triple/$TERMUX_PKG_API_LEVEL"
 	[[ -f "$crt_dir/crtbegin_dynamic.o" ]] || termux_error_exit "Missing Android CRT in $crt_dir"
+	export FEDERAIDE_ZIG_CRT="$crt_dir"
 	export FEDERAIDE_ZIG_LIBC="$TERMUX_PKG_TMPDIR/android-libc.txt"
 	cat > "$FEDERAIDE_ZIG_LIBC" <<-EOF
 	include_dir=$sysroot/usr/include
@@ -61,7 +62,16 @@ termux_step_pre_configure() {
 
 termux_step_make() {
 	# build.patch switch to ninja to make CI build <6 hours
-	./build "${ZIG_TARGET_NAME}" baseline
+	if [[ "${CI:-}" == true ]]; then
+		export FEDERAIDE_ZIG_HOST_CACHE="$TERMUX_SCRIPTDIR/.zig-host-cache"
+	fi
+	if ! ./build "${ZIG_TARGET_NAME}" baseline; then
+		local configure_log="out/build-llvm-${ZIG_TARGET_NAME}-baseline/CMakeFiles/CMakeConfigureLog.yaml"
+		if [[ -f "$configure_log" ]]; then
+			cp "$configure_log" "$TERMUX_SCRIPTDIR/zig-cmake-configure.log" || true
+		fi
+		return 1
+	fi
 }
 
 termux_step_make_install() {
