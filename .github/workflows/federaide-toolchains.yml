@@ -1,4 +1,4 @@
-name: Build and publish Fedoraide toolchains
+name: Build and publish FEDERaiDE toolchains
 
 on:
   workflow_dispatch:
@@ -99,6 +99,6 @@ jobs:
           done
           tag="toolchains-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$tag" --target "$GITHUB_SHA" --latest \
-            --title "Fedoraide toolchains ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
-            --notes 'Prebuilt Go and Zig packages for the Fedoraide Android terminal.' \
+            --title "FEDERaiDE toolchains ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
+            --notes 'Prebuilt Go and Zig packages for the FEDERaiDE Android terminal.' \
             "${assets[@]}"

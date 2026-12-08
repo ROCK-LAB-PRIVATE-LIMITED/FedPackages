@@ -1,7 +1,7 @@
-# Fedoraide Android toolchains
+# FEDERaiDE Android toolchains
 
 This branch builds Go and Zig for the `in.rocklab.federaide` app prefix. It
-uses the Termux recipes and the Android runtime already shipped by Fedoraide
+uses the Termux recipes and the Android runtime already shipped by FEDERaiDE
 Mobile. Start with the versions pinned in `packages/golang/build.sh` and
 `packages/zig/build.sh`.
 
@@ -19,7 +19,7 @@ allows Zig to find its own compiler and libraries under the app prefix.
 
 Push this branch to the default branch of the public GitHub repository
 `ROCK-LAB-PRIVATE-LIMITED/FedPackages`. Open **Actions → Build and
-publish Fedoraide toolchains → Run workflow**. GitHub builds the ARM64 and
+publish FEDERaiDE toolchains → Run workflow**. GitHub builds the ARM64 and
 x86-64 packages and publishes a release with the four `.deb` files and their
 checksums after all builds pass. The workflow creates each release from the
 commit it built. This fork keeps the upstream workflows for reference under
@@ -27,7 +27,7 @@ commit it built. This fork keeps the upstream workflows for reference under
 
 ## Install on Android
 
-Use a Fedoraide Mobile APK that includes `fpkg`. In its embedded terminal, run:
+Use a FEDERaiDE Mobile APK that includes `fpkg`. In its embedded terminal, run:
 
 ```sh
 fpkg install go
@@ -37,5 +37,5 @@ fpkg install zig
 `fpkg` selects the Android architecture, verifies the package from the latest
 release, and installs it through the app’s existing APT. APT may download
 prebuilt dependencies from the configured package sources. `fpkg` holds the
-installed package so a regular Termux upgrade leaves the Fedoraide build in
+installed package so a regular Termux upgrade leaves the FEDERaiDE build in
 place. Run the same command after the next release to install its package.
