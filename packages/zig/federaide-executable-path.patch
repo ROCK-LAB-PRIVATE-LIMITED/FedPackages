@@ -1,0 +1,55 @@
+--- a/zig/lib/std/Io/Threaded.zig
++++ b/zig/lib/std/Io/Threaded.zig
+@@ -10630,7 +10630,16 @@
+     const t: *Threaded = @ptrCast(@alignCast(userdata));
+     switch (native_os) {
+         .wasi => return error.OperationUnsupported,
+-        .linux, .serenity => return dirOpenFilePosix(t, .{ .handle = posix.AT.FDCWD }, "/proc/self/exe", flags),
++        .linux, .serenity => {
++            if (comptime builtin.abi.isAndroid()) {
++                var buffer: [posix.PATH_MAX]u8 = undefined;
++                const len = try processExecutablePath(userdata, &buffer);
++                if (len >= buffer.len) return error.NameTooLong;
++                buffer[len] = 0;
++                return dirOpenFilePosix(t, .cwd(), buffer[0..len :0], flags);
++            }
++            return dirOpenFilePosix(t, .cwd(), "/proc/self/exe", flags);
++        },
+         .windows => {
+             // If ImagePathName is a symlink, then it will contain the path of the symlink,
+             // not the path that the symlink points to. However, because we are opening
+@@ -10691,11 +10700,29 @@
+                 else => |e| return e,
+             };
+         },
+-        .linux, .serenity => return Io.Dir.readLinkAbsolute(io(t), "/proc/self/exe", out_buffer) catch |err| switch (err) {
+-            error.UnsupportedReparsePointType => unreachable, // Windows-only
+-            error.NetworkNotFound => unreachable, // Windows-only
+-            error.FileBusy => unreachable, // Windows-only
+-            else => |e| return e,
++        .linux, .serenity => {
++            const len = Io.Dir.readLinkAbsolute(io(t), "/proc/self/exe", out_buffer) catch |err| switch (err) {
++                error.UnsupportedReparsePointType => unreachable, // Windows-only
++                error.NetworkNotFound => unreachable, // Windows-only
++                error.FileBusy => unreachable, // Windows-only
++                else => |e| return e,
++            };
++            if (comptime builtin.abi.isAndroid() and builtin.link_libc) {
++                const executable = out_buffer[0..len];
++                if (std.mem.eql(u8, executable, "/system/bin/linker64") or
++                    std.mem.eql(u8, executable, "/apex/com.android.runtime/bin/linker64"))
++                {
++                    if (std.c.getenv("TERMUX_EXEC__PROC_SELF_EXE")) |value| {
++                        const path = std.mem.span(value);
++                        if (path.len > 0 and path[0] == '/') {
++                            if (path.len > out_buffer.len) return error.NameTooLong;
++                            @memcpy(out_buffer[0..path.len], path);
++                            return path.len;
++                        }
++                    }
++                }
++            }
++            return len;
+         },
+         .illumos => return Io.Dir.readLinkAbsolute(io(t), "/proc/self/path/a.out", out_buffer) catch |err| switch (err) {
+             error.UnsupportedReparsePointType => unreachable, // Windows-only

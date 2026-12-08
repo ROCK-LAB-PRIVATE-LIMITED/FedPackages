@@ -1,0 +1,29 @@
+--- a/build
++++ b/build
+@@ -75,6 +75,10 @@
+ 
+ # Now we have Zig as a cross compiler.
+ ZIG="$ROOTDIR/out/host/bin/zig"
++# Only the cross compiler should use the Android NDK libc paths.
++if [ -n "${FEDERAIDE_ZIG_LIBC:-}" ]; then
++  export ZIG_LIBC="$FEDERAIDE_ZIG_LIBC"
++fi
+ 
+ # First cross compile zlib for the target, as we need the LLVM linked into
+ # the final zig binary to have zlib support enabled.
+@@ -87,6 +91,7 @@
+   -DCMAKE_PREFIX_PATH="$ROOTDIR/out/$TARGET-$MCPU" \
+   -DCMAKE_BUILD_TYPE=Release \
+   -DCMAKE_CROSSCOMPILING=True \
++  -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+   -DCMAKE_SYSTEM_NAME="$TARGET_OS_CMAKE" \
+   -DCMAKE_C_COMPILER="$ZIG;cc;-fno-sanitize=all;-s;-target;$TARGET;-mcpu=$MCPU" \
+   -DCMAKE_CXX_COMPILER="$ZIG;c++;-fno-sanitize=all;-s;-target;$TARGET;-mcpu=$MCPU" \
+@@ -152,6 +157,7 @@
+   -DCMAKE_PREFIX_PATH="$ROOTDIR/out/$TARGET-$MCPU" \
+   -DCMAKE_BUILD_TYPE=Release \
+   -DCMAKE_CROSSCOMPILING=True \
++  -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+   -DCMAKE_SYSTEM_NAME="$TARGET_OS_CMAKE" \
+   -DCMAKE_C_COMPILER="$ZIG;cc;-fno-sanitize=all;-s;-target;$TARGET;-mcpu=$MCPU" \
+   -DCMAKE_CXX_COMPILER="$ZIG;c++;-fno-sanitize=all;-s;-target;$TARGET;-mcpu=$MCPU" \
