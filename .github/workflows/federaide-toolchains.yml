@@ -1,0 +1,104 @@
+name: Build and publish Fedoraide toolchains
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: federaide-toolchains-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, x86_64]
+        package: [golang, zig]
+    env:
+      PACKAGE: ${{ matrix.package }}
+      TARGET_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Enable build swap
+        if: matrix.package == 'zig'
+        uses: ./.github/actions/zram
+
+      - name: Prepare package builder
+        run: |
+          ./scripts/run-docker.sh true
+          ./scripts/free-space.sh
+
+      - name: Build precompiled package
+        run: ./scripts/run-docker.sh ./build-package.sh -C -a "$TARGET_ARCH" "$PACKAGE"
+
+      - name: Verify and stage release files
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(output/"${PACKAGE}"_*_"${TARGET_ARCH}".deb)
+          if [[ ${#packages[@]} -ne 1 ]]; then
+            printf 'Expected one %s package for %s, found %s\n' "$PACKAGE" "$TARGET_ARCH" "${#packages[@]}" >&2
+            exit 1
+          fi
+          deb=${packages[0]}
+          test "$(dpkg-deb -f "$deb" Package)" = "$PACKAGE"
+          test "$(dpkg-deb -f "$deb" Architecture)" = "$TARGET_ARCH"
+          case "$PACKAGE" in
+            golang) executable=lib/go/bin/go ;;
+            zig) executable=lib/zig/zig ;;
+          esac
+          dpkg-deb --fsys-tarfile "$deb" | tar -tf - |
+            grep -Fx "./data/data/in.rocklab.federaide/files/usr/$executable" >/dev/null
+          mkdir release-files
+          asset="federaide-${PACKAGE}-${TARGET_ARCH}.deb"
+          cp -- "$deb" "release-files/$asset"
+          cd release-files
+          sha256sum "$asset" > "$asset.sha256"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: toolchain-${{ matrix.package }}-${{ matrix.arch }}
+          path: release-files/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: toolchain-*
+          path: release-files
+          merge-multiple: true
+
+      - name: Publish packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd release-files
+          assets=()
+          for arch in aarch64 x86_64; do
+            for package in golang zig; do
+              asset="federaide-${package}-${arch}.deb"
+              sha256sum --check "$asset.sha256"
+              assets+=("$asset" "$asset.sha256")
+            done
+          done
+          tag="toolchains-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" --target "$GITHUB_SHA" --latest \
+            --title "Fedoraide toolchains ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
+            --notes 'Prebuilt Go and Zig packages for the Fedoraide Android terminal.' \
+            "${assets[@]}"

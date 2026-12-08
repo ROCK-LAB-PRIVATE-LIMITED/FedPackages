@@ -15,21 +15,27 @@ Zig builds against the Android NDK’s Bionic libc. Its package build checks for
 a PIE executable with the Android interpreter. The executable-path patch
 allows Zig to find its own compiler and libraries under the app prefix.
 
-## Build and device checks
+## Publish from GitHub Actions
 
-Build in the supported Termux Linux packaging environment. The configured app
-prefix differs from the public Termux repositories, so use matching local
-dependencies or let the builder compile them. The package build runs on the
-build machine and produces `.deb` files.
+Push this branch to the default branch of the public GitHub repository
+`ROCK-LAB-PRIVATE-LIMITED/federaide-toolchains`. Open **Actions → Build and
+publish Fedoraide toolchains → Run workflow**. GitHub builds the ARM64 and
+x86-64 packages and publishes a release with the four `.deb` files and their
+checksums after all builds pass. The workflow creates each release from the
+commit it built. This fork keeps the upstream workflows for reference under
+`.github/upstream-workflows/`.
+
+## Install on Android
+
+Use a Fedoraide Mobile APK that includes `fpkg`. In its embedded terminal, run:
 
 ```sh
-./build-package.sh -a aarch64 -o ../Federaide-toolchain-build golang zig
-./build-package.sh -a x86_64 -o ../Federaide-toolchain-build golang zig
+fpkg install go
+fpkg install zig
 ```
 
-After installing the matching packages in the app’s Termux environment, use
-`FederaideMobile/scripts/check-termux-toolchains.sh` there to exercise Go’s
-compiler, cgo and argument handling, and Zig’s compiler and run path. Check both
-ABI builds before publishing packages. See the upstream [package build
-documentation](https://github.com/termux/termux-packages/wiki/Building-packages)
-for setting up the Linux builder.
+`fpkg` selects the Android architecture, verifies the package from the latest
+release, and installs it through the app’s existing APT. APT may download
+prebuilt dependencies from the configured package sources. `fpkg` holds the
+installed package so a regular Termux upgrade leaves the Fedoraide build in
+place. Run the same command after the next release to install its package.
