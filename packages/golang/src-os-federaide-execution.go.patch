@@ -1,0 +1,125 @@
+--- a/src/os/proc.go
++++ b/src/os/proc.go
+@@ -7,6 +7,7 @@
+ package os
+ 
+ import (
++	"internal/stringslite"
+ 	"internal/testlog"
+ 	"runtime"
+ 	"syscall"
+@@ -21,6 +22,38 @@
+ 		return
+ 	}
+ 	Args = runtime_args()
++	if runtime.GOOS == "android" && len(Args) >= 2 {
++		procPath, err := Readlink("/proc/self/exe")
++		if err == nil && termuxLinkerRunning(procPath) && Args[1] == termuxExecutable() {
++			// The Bionic C entry point removes the loader argument. Pure Go
++			// starts from the kernel stack, so compare against the kernel argc
++			// before dropping anything.
++			raw, err := ReadFile("/proc/self/cmdline")
++			if err == nil {
++				argc := 0
++				for _, b := range raw {
++					if b == 0 {
++						argc++
++					}
++				}
++				if argc == len(Args) {
++					Args = Args[1:]
++				}
++			}
++		}
++	}
++}
++
++func termuxLinkerRunning(path string) bool {
++	return path == "/system/bin/linker64" || path == "/apex/com.android.runtime/bin/linker64"
++}
++
++func termuxExecutable() string {
++	path := Getenv("TERMUX_EXEC__PROC_SELF_EXE")
++	if !stringslite.HasPrefix(path, "/") {
++		return ""
++	}
++	return path
+ }
+ 
+ func runtime_args() []string // in package runtime
+--- a/src/os/executable_procfs.go
++++ b/src/os/executable_procfs.go
+@@ -21,6 +21,11 @@
+ 		procfn = "/proc/self/exe"
+ 	}
+ 	path, err := Readlink(procfn)
++	if runtime.GOOS == "android" && err == nil && termuxLinkerRunning(path) {
++		if executable := termuxExecutable(); executable != "" {
++			return executable, nil
++		}
++	}
+ 
+ 	// When the executable has been deleted then Readlink returns a
+ 	// path appended with " (deleted)".
+--- a/src/os/exec_posix.go
++++ b/src/os/exec_posix.go
+@@ -8,6 +8,7 @@
+ 
+ import (
+ 	"internal/strconv"
++	"internal/stringslite"
+ 	"internal/syscall/execenv"
+ 	"runtime"
+ 	"syscall"
+@@ -53,6 +54,15 @@
+ 	}
+ 
+ 	pid, h, e := syscall.StartProcess(name, argv, sysattr)
++	if runtime.GOOS == "android" && (e == syscall.EACCES || e == syscall.ENOENT) && len(argv) > 0 {
++		if shell := termuxChildShell(name, sysattr.Dir, sysattr.Env); shell != "" {
++			// Go's raw exec syscall doesn't pass through Termux's libc hook.
++			// Delegate the retry to the same Bash and hook used by the app.
++			args := append([]string{"/system/bin/linker64", shell, "--noprofile", "--norc",
++				"-c", `exec -a "$0" -- "$@"`, argv[0], name}, argv[1:]...)
++			pid, h, e = syscall.StartProcess("/system/bin/linker64", args, sysattr)
++		}
++	}
+ 
+ 	// Make sure we don't run the finalizers of attr.Files.
+ 	runtime.KeepAlive(attr)
+@@ -71,6 +81,35 @@
+ 	}
+ 
+ 	return newHandleProcess(pid, h), nil
++}
++
++func termuxChildShell(name, dir string, env []string) string {
++	prefix := Getenv("TERMUX_PREFIX")
++	if !stringslite.HasPrefix(prefix, "/") || stringslite.HasPrefix(name, "/system/") ||
++		stringslite.HasPrefix(name, "/apex/") {
++		return ""
++	}
++	// Only retry inside the embedded runtime and keep explicit child
++	// environments intact. Bash needs the installed hook in that environment.
++	preload := false
++	for _, item := range env {
++		if stringslite.HasPrefix(item, "LD_PRELOAD=") && stringslite.Index(item, "libtermux-exec.so") >= 0 {
++			preload = true
++			break
++		}
++	}
++	if !preload {
++		return ""
++	}
++	path := name
++	if dir != "" && !stringslite.HasPrefix(path, "/") {
++		path = dir + "/" + path
++	}
++	info, err := Stat(path)
++	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
++		return ""
++	}
++	return prefix + "/bin/bash"
+ }
+ 
+ func (p *Process) kill() error {
