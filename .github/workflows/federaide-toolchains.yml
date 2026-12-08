@@ -14,12 +14,8 @@ jobs:
   build:
     runs-on: ubuntu-26.04
     timeout-minutes: 360
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [aarch64, x86_64]
     env:
-      TARGET_ARCH: ${{ matrix.arch }}
+      TARGET_ARCH: aarch64
     steps:
       - uses: actions/checkout@v7
         with:
@@ -55,7 +51,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: toolchain-golang-${{ matrix.arch }}
+          name: toolchain-golang-aarch64
           path: release-files/
           if-no-files-found: error
           compression-level: 0
@@ -68,9 +64,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: toolchain-golang-*
+          name: toolchain-golang-aarch64
           path: release-files
-          merge-multiple: true
 
       - name: Publish packages
         env:
@@ -79,14 +74,10 @@ jobs:
         run: |
           set -euo pipefail
           cd release-files
-          assets=()
-          for arch in aarch64 x86_64; do
-            asset="federaide-golang-${arch}.deb"
-            sha256sum --check "$asset.sha256"
-            assets+=("$asset" "$asset.sha256")
-          done
+          asset=federaide-golang-aarch64.deb
+          sha256sum --check "$asset.sha256"
           tag="toolchains-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$tag" --target "$GITHUB_SHA" --latest \
             --title "FEDERaiDE Go ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
-            --notes 'Prebuilt Go packages for the FEDERaiDE Android terminal.' \
-            "${assets[@]}"
+            --notes 'Prebuilt Go for the ARM64 FEDERaiDE Android terminal.' \
+            "$asset" "$asset.sha256"

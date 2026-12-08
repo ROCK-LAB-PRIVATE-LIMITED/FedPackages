@@ -14,10 +14,9 @@ toolchain so automatic downloads cannot silently replace these patches.
 
 Push this branch to the default branch of the public GitHub repository
 `ROCK-LAB-PRIVATE-LIMITED/FedPackages`. Open **Actions → Build and
-publish FEDERaiDE Go → Run workflow**. GitHub builds the ARM64 and
-x86-64 packages and publishes a release with the two `.deb` files and their
-checksums after all builds pass. The workflow creates each release from the
-commit it built. This fork keeps the upstream workflows for reference under
+publish FEDERaiDE Go → Run workflow**. GitHub builds the ARM64 Android package
+and publishes a release with the `.deb` file and its checksum. The workflow
+creates each release from the commit it built. The upstream workflows are in
 `.github/upstream-workflows/`.
 
 ## Install on Android

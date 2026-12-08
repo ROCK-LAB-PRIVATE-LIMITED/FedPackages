@@ -8,59 +8,103 @@
  	"internal/testlog"
  	"runtime"
  	"syscall"
-@@ -21,6 +22,38 @@
+@@ -21,7 +22,84 @@
  		return
  	}
  	Args = runtime_args()
-+	if runtime.GOOS == "android" && len(Args) >= 2 {
-+		procPath, err := Readlink("/proc/self/exe")
-+		if err == nil && termuxLinkerRunning(procPath) && Args[1] == termuxExecutable() {
-+			// The Bionic C entry point removes the loader argument. Pure Go
-+			// starts from the kernel stack, so compare against the kernel argc
-+			// before dropping anything.
-+			raw, err := ReadFile("/proc/self/cmdline")
-+			if err == nil {
-+				argc := 0
-+				for _, b := range raw {
-+					if b == 0 {
-+						argc++
++	if runtime.GOOS == "android" {
++		Args, androidProgramPath = androidProcessArgs(Args)
++	}
+ }
++
++var androidProgramPath string
++
++func androidProcessArgs(args []string) ([]string, string) {
++	// AT_EXECFN describes the binary execve actually started. For a
++	// linker launch, the program may already have a different /proc/self/exe
++	// or no readable /proc symlink.
++	loader := isAndroidLinker(runtimeExecPath())
++	if !loader {
++		path, _ := Readlink("/proc/self/exe")
++		loader = isAndroidLinker(path)
++	}
++
++	marker := Getenv("TERMUX_EXEC__PROC_SELF_EXE")
++	if !stringslite.HasPrefix(marker, "/") {
++		marker = ""
++	}
++
++	if loader {
++		if raw, err := ReadFile("/proc/self/cmdline"); err == nil {
++			first := stringslite.IndexByte(string(raw), 0)
++			if first >= 0 {
++				remainder := string(raw[first+1:])
++				if second := stringslite.IndexByte(remainder, 0); second > 0 {
++					path := remainder[:second]
++					if stringslite.HasPrefix(path, "/") {
++						// A pure Go entry point can receive the original linker
++						// arguments. A C entry point may already have removed
++						// the first one. Compare the complete lists before trimming.
++						if len(args) >= 2 && (sameKernelArgs(args, string(raw)) ||
++							(args[1] == path && args[0] != path && path == marker)) {
++							args = args[1:]
++						}
++						return args, path
 +					}
-+				}
-+				if argc == len(Args) {
-+					Args = Args[1:]
 +				}
 +			}
 +		}
-+	}
-+}
-+
-+func termuxLinkerRunning(path string) bool {
-+	return path == "/system/bin/linker64" || path == "/apex/com.android.runtime/bin/linker64"
-+}
-+
-+func termuxExecutable() string {
-+	path := Getenv("TERMUX_EXEC__PROC_SELF_EXE")
-+	if !stringslite.HasPrefix(path, "/") {
-+		return ""
-+	}
-+	return path
- }
- 
- func runtime_args() []string // in package runtime
---- a/src/os/executable_procfs.go
-+++ b/src/os/executable_procfs.go
-@@ -21,6 +21,11 @@
- 		procfn = "/proc/self/exe"
- 	}
- 	path, err := Readlink(procfn)
-+	if runtime.GOOS == "android" && err == nil && termuxLinkerRunning(path) {
-+		if executable := termuxExecutable(); executable != "" {
-+			return executable, nil
++		// Some devices restrict cmdline access. For an explicit invocation,
++		// the linker itself still identifies the argument to remove.
++		if len(args) >= 2 && isAndroidLinker(args[0]) && stringslite.HasPrefix(args[1], "/") {
++			return args[1:], args[1]
 +		}
 +	}
++
++	// FEDERaiDE's exec hook records the exact path it put after the
++	// linker. A distinct argv[0] identifies the untrimmed form even
++	// when neither procfs nor the auxiliary vector reports the linker.
++	if len(args) >= 2 && marker != "" && args[1] == marker && args[0] != marker {
++		return args[1:], marker
++	}
++	if loader {
++		return args, marker
++	}
++	return args, ""
++}
++
++func sameKernelArgs(args []string, raw string) bool {
++	for _, arg := range args {
++		if !stringslite.HasPrefix(raw, arg) || len(raw) <= len(arg) || raw[len(arg)] != 0 {
++			return false
++		}
++		raw = raw[len(arg)+1:]
++	}
++	return raw == ""
++}
++
++func isAndroidLinker(path string) bool {
++	path = stringslite.TrimSuffix(path, " (deleted)")
++	return path == "/system/bin/linker64" ||
++		(stringslite.HasPrefix(path, "/apex/com.android.runtime") && stringslite.HasSuffix(path, "/bin/linker64"))
++}
++
++func runtimeExecPath() string // in package runtime
+ 
+ func runtime_args() []string // in package runtime
+ 
+--- a/src/os/executable_procfs.go
++++ b/src/os/executable_procfs.go
+@@ -20,6 +20,9 @@
+ 	case "linux", "android":
+ 		procfn = "/proc/self/exe"
+ 	}
++	if runtime.GOOS == "android" && androidProgramPath != "" {
++		return androidProgramPath, nil
++	}
+ 	path, err := Readlink(procfn)
  
  	// When the executable has been deleted then Readlink returns a
- 	// path appended with " (deleted)".
 --- a/src/os/exec_posix.go
 +++ b/src/os/exec_posix.go
 @@ -8,6 +8,7 @@
@@ -123,3 +167,23 @@
  }
  
  func (p *Process) kill() error {
+--- a/src/runtime/runtime1.go
++++ b/src/runtime/runtime1.go
+@@ -70,6 +70,17 @@
+ 	argc = c
+ 	argv = v
+ 	sysargs(c, v)
++}
++
++//go:linkname runtimeExecPath os.runtimeExecPath
++func runtimeExecPath() string {
++	const atExecFn = 31
++	for i := 0; i+1 < len(auxv); i += 2 {
++		if auxv[i] == atExecFn && auxv[i+1] != 0 {
++			return gostringnocopy((*byte)(unsafe.Pointer(auxv[i+1])))
++		}
++	}
++	return ""
+ }
+ 
+ func goargs() {
